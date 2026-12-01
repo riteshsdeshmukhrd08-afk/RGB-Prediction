@@ -2,7 +2,7 @@
 
 Upload photos or PDFs of vials. For each photo the server measures R, G and B (with `RGB_PREDICTION.py`) and a
 predicted concentration in mg/L. Results go to MongoDB, pictures to Cloudinary, and you can download CSV / XLSX.
-`MODEL_TYPE` chooses the model: `ann` (the default, ANN v1.1, a fixed neural network from `models/ann_v1_1.joblib`, `ann_v1_1.py`) or `linear` (trained
+`MODEL_TYPE` chooses the model: `quadratic` (the default: a fixed polynomial of R and G from `models/rg_quadratic.json`, `rg_model.py`) or `linear` (trained
 in the app from a CSV or XLSX of known values). `POST /api/compare` compares the two on known concentrations.
 
 ## Run it (Windows PowerShell)
@@ -21,8 +21,8 @@ Docs and a try-it page: <http://localhost:8000/docs>. Check the database first w
 ## Settings (`.env`)
 
 `MONGODB_URI`, `MONGODB_DB`, `CLOUDINARY_URL` (or `CLOUDINARY_CLOUD_NAME` / `CLOUDINARY_API_KEY` /
-`CLOUDINARY_API_SECRET`), `MODEL_DIR` (default `./model`), `MODEL_BUNDLE_PATH` (default `models/ann_v1_1.joblib`), `FRONTEND_ORIGIN` (comma-separated), `MAX_FILE_MB` (20),
-`MAX_FILES` (200), `WORKERS` (2), `MODEL_TYPE` (`ann` or `linear`, default `ann`; anything else stops the server at
+`CLOUDINARY_API_SECRET`), `MODEL_DIR` (default `./model`), `MODEL_FILE_PATH` (default `models/rg_quadratic.json`), `MODEL_REGION_PATH` (default `models/rg_quadratic_region.json`), `FRONTEND_ORIGIN` (comma-separated), `MAX_FILE_MB` (20),
+`MAX_FILES` (200), `WORKERS` (2), `MODEL_TYPE` (`quadratic` or `linear`, default `quadratic`; anything else stops the server at
 start). Keys live only in `.env`, which is git-ignored. Leave Cloudinary empty to skip
 image storage.
 
@@ -30,17 +30,17 @@ image storage.
 
 | Method and path | Result |
 |---|---|
-| `GET /api/health` | `{status, mongo, cloudinary, model_type, model}`; always 200. `model` is `loaded`; for the ANN also `unavailable` with `model_error` (the reason); for the linear model `missing` |
-| `GET /api/model-info` | the active model: `{model_type, model_name, features, expected_error_mg_L, nominal_range_mg_L, training_max_mg_L, trainable}` (ANN: `"ANN v1.1"`, 503 if its file is not loaded) |
+| `GET /api/health` | `{status, mongo, cloudinary, model_type, model}`; always 200. `model` is `loaded`; for the quadratic model also `unavailable` with `model_error` (the reason); for the linear model `missing` |
+| `GET /api/model-info` | the active model: `{model_type, model_name, features, expected_error_mg_L, nominal_range_mg_L, review_below_mg_L, review_above_mg_L, trainable}` (quadratic: `"Quadratic R,G model"`, 503 if its file is not loaded) |
 | `GET /api/formats` | the image extensions this server can open (from Pillow, after HEIC/AVIF plugins load) |
-| `POST /api/jobs` | multipart, repeated field `files` → 202 `{job_id, status, accepted, skipped}`; 503 when `MODEL_TYPE=ann` and the ANN file is not loaded |
+| `POST /api/jobs` | multipart, repeated field `files` → 202 `{job_id, status, accepted, skipped}`; 503 when `MODEL_TYPE=quadratic` and the model file is not loaded |
 | `GET /api/jobs?limit=50` | jobs, newest first |
 | `GET /api/jobs/{id}` | `{job_id, status, total, processed, error, skipped}` |
 | `GET /api/jobs/{id}/results` | `{job_id, status, results:[{file_name, page, status, error, R, G, B, predicted_concentration_mg_L, expected_error_mg_L, model_status, model_status_text, flags, warning, image_url}]}` |
 | `GET /api/jobs/{id}/download?format=csv\|xlsx` | the results as a file (same columns) |
 | `DELETE /api/jobs/{id}` | 204; removes job, results and the Cloudinary folder |
 | `POST /api/train/preview` | multipart, one `file` (.csv/.xlsx) → first rows, detected concentrations, errors, warnings (trains nothing) |
-| `POST /api/train` | multipart, one `file` (.csv/.xlsx) → 202 `{job_id, status}`; 422 if invalid; 409 if a training is running, **or if `MODEL_TYPE=ann`** ("The ANN model is fixed and cannot be trained here. Set MODEL_TYPE=linear to train the linear model.") |
+| `POST /api/train` | multipart, one `file` (.csv/.xlsx) → 202 `{job_id, status}`; 422 if invalid; 409 if a training is running, **or if `MODEL_TYPE=quadratic`** ("The prediction model is fixed and cannot be trained here. Set MODEL_TYPE=linear to train the linear model.") |
 | `GET /api/train/{job_id}` | `{job_id, status, progress, warnings, error}` |
 | `GET /api/train/current` | the loaded model's details, or 404 |
 | `GET /api/train/current/report` | the full report: errors by range and the table of feature sets tried, or 404 |
@@ -51,10 +51,10 @@ never changed by the model.
 
 **Concentration fields.** `predicted_concentration_mg_L` and `expected_error_mg_L` come from the active model, using
 the same `R` and `G` the row shows (the linear model's ppm value is reported in the same field, 1 ppm = 1 mg/L).
-`model_status` is `OK`, `REVIEW` or `NOT_VALID_OUTSIDE_CALIBRATED_RANGE` for the ANN (`model_status_text`: "OK", "Review",
+`model_status` is `OK`, `REVIEW` or `NOT_VALID_OUTSIDE_CALIBRATED_RANGE` for the quadratic model (`model_status_text`: "OK", "Review",
 "Not valid: outside calibrated range"); for the linear model it is `OK`, or `REVIEW` when a value is outside its training
-range, or empty when no model is trained. For `NOT_VALID_OUTSIDE_CALIBRATED_RANGE` (predicted value below 100 or above 1250 mg/L) the value is empty. The ANN gives `REVIEW` for a value above the highest concentration in the training data (read from the model file: 1232 mg/L) and for R, G outside the calibrated region (the model file's min/max box or its distance limit). These status rules were written from the specification; they were not checked against the original colab cell, which was not available. The ANN's
-warnings, and the linear model's `outside training range: R`, are in `warning` (the Notes column). The ANN uses only
+range, or empty when no model is trained. For `NOT_VALID_OUTSIDE_CALIBRATED_RANGE` (predicted value below 100 or above 1250 mg/L) the value is empty. The quadratic model gives `REVIEW` for a value below 260 or above 1000 mg/L (`REVIEW_BAND_LOW_MG_L`, `REVIEW_BAND_HIGH_MG_L` in `config.py`: its error is largest at both ends of its range) and for R, G outside the region of its 182 training readings (the R/G box or a distance limit, from `models/rg_quadratic_region.json`). The 260 and 1000 limits and the region rule were chosen by the project owner; the model file itself has no such data. The model's
+warnings, and the linear model's `outside training range: R`, are in `warning` (the Notes column). The quadratic model uses only
 `R` and `G`; a value outside 0-255 fails that row with the message `R=300.0 must be in 0-255` and the job goes on.
 `status` is `ok`, `low_pixels` or `failed`; `flags` can hold `low_pixels`, `clipped`, `high_std`, `roi_size` or `failed`.
 
@@ -116,8 +116,9 @@ main.py (routes, background job)
   ├ pdf_utils.py       count PDF pages, render one page
   ├ imaging.py         open any format, clean PNG for non-JPEG files
   ├ concentration.py   (linear model) read + check the training table, fit, save/load the model, predict
-  ├ ann_v1_1.py        the fixed ANN: loads models/ann_v1_1.joblib once (SHA-256 checked), predict(R, G, bundle)
-  ├ models/            ann_v1_1.joblib and ann_v1_1.sha256 (the only model file the app ever loads)
+  ├ rg_model.py        the fixed quadratic model: reads models/rg_quadratic.json once, predict(R, G)
+  ├ models/            rg_quadratic.json and rg_quadratic_region.json (the only model files the app reads)
+  ├ ann_v1_1.py        LEGACY: the earlier ANN (models/ann_v1_1.joblib). The app no longer uses it; remove with its files when you agree
   ├ compare.py         POST /api/compare: both models against known concentrations
   ├ training.py        one training at a time, in a background thread
   ├ measure_service.py analyze_image(path, model, model_type) -> R, G, B, concentration, flags
@@ -128,10 +129,19 @@ main.py (routes, background job)
 `RGB_PREDICTION.py` can still be run by hand to build an RGB table from a folder of photos (`python RGB_PREDICTION.py
 "C:\photos" "C:\rgb_out"`); the server does not use that mode.
 
-## The ANN model file
+## The model files
 
-`models/ann_v1_1.joblib` is loaded once at startup, only if its SHA-256 equals `MODEL_BUNDLE_SHA256` in `config.py`
-(the same value is in `models/ann_v1_1.sha256`). A joblib file is pickled code, so the app never loads any other file:
-not an upload and not a path a request can set. If the file is missing, changed, or was built with another scikit-learn
-version than the pinned one (`scikit-learn==1.9.1`), `/api/health` reports `model: unavailable` with the reason and
-`POST /api/jobs` answers 503. The model is never trained or refitted here.
+`models/rg_quadratic.json` (model `quadratic_RG_OLS`) is plain JSON: numbers only, so reading it runs no code. It is read once
+at startup, with `models/rg_quadratic_region.json`, and nothing else is ever read: not an upload and not a path a request can
+set. The loader checks the model name, the inputs `["R", "G"]`, the order of the terms `zR, zG, zR^2, zR*zG, zG^2`, the sizes
+and that every number is finite. If a file is missing or fails a check, `/api/health` reports `model: unavailable` with the
+reason and `POST /api/jobs` answers 503. The model is never trained or refitted here.
+
+    z = (x - mean) / scale      x = [R, G]
+    concentration (mg/L) = intercept + sum(coef * [zR, zG, zR^2, zR*zG, zG^2])        (no target transform)
+
+The model file has no SHA-256 and no library version. Its validation (grouped CV RMSE 20.0 mg/L, band hold-out RMSE 23.8, about
+39-41 at both ends of the range) is stored in the file; `expected_error_mg_L` in the responses and downloads is the grouped CV RMSE.
+The region file was made by `model_build/make_region.py` from the 182 training readings (file `Testing Dataset....1.csv`,
+whose mean and spread equal the scaling stored in the model file). **Open question:** it is not known whether those R and G
+values came from the same trimmed-mean measurement as the app's `measure_photo`.

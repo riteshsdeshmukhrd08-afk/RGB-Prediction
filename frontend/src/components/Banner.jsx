@@ -1,5 +1,5 @@
-// Shown when the backend is unreachable, MongoDB is down, or the ANN model file could not be loaded.
-export const MODEL_UNAVAILABLE_TEXT = "The ANN model is not loaded on the server, so no concentration can be predicted.";
+// Shown when the backend is unreachable, MongoDB is down, or the prediction model file could not be loaded.
+export const MODEL_UNAVAILABLE_TEXT = "The prediction model is not loaded on the server, so no concentration can be predicted.";
 
 export default function Banner({ health, healthError, onRecheck }) {
   let text = "";

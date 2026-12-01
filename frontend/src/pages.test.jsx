@@ -15,10 +15,10 @@ const results = [
 
 
 describe("Banner", () => {
-  it("says so when the ANN model could not be loaded, with the reason", () => {
-    const m = html(<Banner health={{ mongo: "ok", model: "unavailable", model_error: "Model file not found: ann_v1_1.joblib" }} healthError={null} onRecheck={() => {}} />);
-    expect(m).toContain("The ANN model is not loaded on the server");
-    expect(m).toContain("Model file not found: ann_v1_1.joblib");
+  it("says so when the prediction model could not be loaded, with the reason", () => {
+    const m = html(<Banner health={{ mongo: "ok", model: "unavailable", model_error: "Model file not found: rg_quadratic.json" }} healthError={null} onRecheck={() => {}} />);
+    expect(m).toContain("The prediction model is not loaded on the server");
+    expect(m).toContain("Model file not found: rg_quadratic.json");
   });
   it("shows nothing when the model is loaded (or the linear model is simply not trained)", () => {
     expect(html(<Banner health={{ mongo: "ok", model: "loaded" }} healthError={null} onRecheck={() => {}} />)).toBe("");

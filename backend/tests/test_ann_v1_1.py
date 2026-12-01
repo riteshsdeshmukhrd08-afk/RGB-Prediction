@@ -1,22 +1,17 @@
 """
-ANN v1.1: the model file, loading, prediction rules, 503 when it is unavailable, compare.
+LEGACY ANN v1.1 (ann_v1_1.py): the app no longer uses it (see rg_model.py); these tests keep the old module honest
+until its files are removed. The API-level tests (health, 503, compare, jobs) now live in test_quadratic_model.py.
 The expected values come from calling the bundle's own pipeline, never from numbers copied out of the code under test.
 """
 
 import hashlib
-import io
-import re
-import warnings
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import pytest
 
 import ann_v1_1
 import config
-import measure_service
-from conftest import make_photo_png, train, upload
 
 FOUR = [(219.9, 167), (228, 165.8), (180, 160), (141, 149)]
 # what pipeline.predict gives for FOUR with the pinned library versions (reported in the delivery notes)
@@ -173,130 +168,8 @@ def test_r_or_g_outside_0_255_raises_value_error(bundle, rg):
         ann_v1_1.predict(*rg, bundle)
 
 
-def test_failed_row_when_r_is_300_and_the_job_goes_on(bundle, tmp_path, monkeypatch):
-    path = tmp_path / "p.png"
-    path.write_bytes(make_photo_png())
-    m = {"trim_R": 300.0, "trim_G": 152.0, "trim_B": 40.0, "valid_pixels": 5000, "status": "ok", "clip_frac": 0.0,
-         "std_R": 1.0, "std_G": 1.0, "std_B": 1.0, "roi_w": 90}
-    monkeypatch.setattr(measure_service, "measure_photo", lambda p: (m, None))
-    row, qc = measure_service.analyze_image(path, None, "ann")
-    assert row["status"] == "failed" and row["error"] == "R=300.0 must be in 0-255" and qc is None
-    assert row["predicted_concentration_mg_L"] is None
-
-
 def test_model_not_loaded_raises_model_unavailable(monkeypatch):
     monkeypatch.setitem(ann_v1_1._state, "bundle", None)
     monkeypatch.setitem(ann_v1_1._state, "error", "gone")
     with pytest.raises(ann_v1_1.ModelUnavailable, match="gone"):
         ann_v1_1.predict(180, 152)
-
-
-# ------------------------------------------------------------------ the model is unavailable
-@pytest.fixture(params=["missing", "wrong_hash", "wrong_sklearn_version", "wrong_features"])
-def bad_model(request, monkeypatch, tmp_path):
-    """Breaks the model BEFORE the app starts (declare it before `client`). Returns the expected reason text."""
-    kind = request.param
-    if kind == "missing":
-        monkeypatch.setattr(config, "MODEL_BUNDLE_PATH", tmp_path / "nothing.joblib")
-        return "not found"
-    if kind == "wrong_hash":
-        other = tmp_path / "other.joblib"
-        other.write_bytes(config.MODEL_BUNDLE_PATH.read_bytes() + b"x")
-        monkeypatch.setattr(config, "MODEL_BUNDLE_PATH", other)
-        return "pinned SHA-256"
-    import joblib
-    real = joblib.load
-    if kind == "wrong_sklearn_version":
-        from sklearn.exceptions import InconsistentVersionWarning
-
-        def load(path, *a, **k):
-            out = real(path, *a, **k)
-            warnings.warn(InconsistentVersionWarning(estimator_name="Pipeline", current_sklearn_version="9.9.9",
-                                                     original_sklearn_version="1.9.1"))
-            return out
-        monkeypatch.setattr(joblib, "load", load)
-        return "scikit-learn version"
-    monkeypatch.setattr(joblib, "load", lambda path, *a, **k: {**real(path, *a, **k), "features": ["R", "G", "B"]})
-    return "features"
-
-
-def test_unavailable_model_is_reported_and_jobs_get_503(bad_model, client):
-    health = client.get("/api/health")
-    assert health.status_code == 200
-    body = health.json()
-    assert body["model"] == "unavailable" and bad_model in body["model_error"] and body["model_type"] == "ann"
-    r = upload(client, [("tube.png", make_photo_png())])
-    assert r.status_code == 503 and bad_model in r.json()["detail"]
-    assert client.get("/api/model-info").status_code == 503
-    assert client.get("/api/jobs").status_code == 200                  # the rest of the app works
-
-
-def test_unavailable_model_makes_compare_report_it_not_crash(bad_model, client):
-    df = pd.DataFrame({"concentration_ppm": [500.0], "R": [180.0], "G": [152.0]})
-    r = client.post("/api/compare", files={"file": ("k.csv", df.to_csv(index=False).encode(), "text/csv")})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["models"]["ann"]["available"] is False and body["models"]["ann"]["n_valid"] == 0
-    assert any("not available" in w for w in body["warnings"])
-
-
-def test_the_loader_reads_no_other_path_than_the_repository_file():
-    import inspect
-    src = inspect.getsource(ann_v1_1)
-    assert "joblib.load(path)" in src and "def load(path=None, expected_sha256=None)" in src
-    import main
-    assert "ann_v1_1.load()" in inspect.getsource(main.lifespan)       # no route calls load
-
-
-# ------------------------------------------------------------------ MODEL_TYPE
-def test_ann_mode_refuses_training_with_409(client):
-    r = train(client, "t.csv", b"concentration_ppm,R,G\n1,2,3\n")
-    assert r.status_code == 409
-    assert r.json()["detail"] == ("The ANN model is fixed and cannot be trained here. "
-                                  "Set MODEL_TYPE=linear to train the linear model.")
-
-
-def test_model_info_endpoint(client, bundle):
-    r = client.get("/api/model-info")
-    assert r.status_code == 200 and r.json() == ann_v1_1.info(bundle)
-    assert r.json()["model_name"] == "ANN v1.1" and r.json()["trainable"] is False
-
-
-def test_linear_mode_does_not_need_or_load_the_ann(client, monkeypatch):
-    monkeypatch.setattr(config, "MODEL_TYPE", "linear")
-    body = client.get("/api/health").json()
-    assert body["model_type"] == "linear" and body["model"] == "missing"
-    info = client.get("/api/model-info").json()
-    assert info["model_type"] == "linear" and info["trainable"] is True
-
-
-# ------------------------------------------------------------------ compare
-def test_compare_hand_calculated(client, bundle):
-    # known = the ANN's own value plus a chosen offset, so the errors are exactly 10, 20 and 30 mg/L
-    pts = [(219.9, 167), (180, 160), (141, 149)]
-    offsets = [10.0, -20.0, 30.0]
-    rows = []
-    for (r, g), off in zip(pts, offsets):
-        rows.append({"file_name": f"f{len(rows)}.jpg", "concentration_ppm": ann_v1_1.predict(r, g, bundle)["predicted_concentration_mg_L"] + off,
-                     "R": r, "G": g})
-    rows.append({"file_name": "low.jpg", "concentration_ppm": 100.0, "R": 228, "G": 165.8})      # ANN: not valid (75.8)
-    data = pd.DataFrame(rows).to_csv(index=False).encode()
-    r = client.post("/api/compare", files={"file": ("k.csv", data, "text/csv")})
-    assert r.status_code == 200
-    ann = r.json()["models"]["ann"]
-    assert ann["n_rows"] == 4 and ann["n_valid"] == 3 and ann["n_unpredicted"] == 1
-    assert ann["mae"] == pytest.approx(20.0, abs=1e-3)                                  # (10 + 20 + 30) / 3
-    assert ann["rmse"] == pytest.approx(((100 + 400 + 900) / 3) ** 0.5, abs=1e-3)       # 21.6025
-    assert ann["model_name"] == "ANN v1.1" and r.json()["models"]["linear"]["available"] is False
-    assert r.json()["rows"][3]["ann_predicted"] is None and r.json()["rows"][3]["ann_status"] == ann_v1_1.STATUS_NOT_VALID
-
-
-# ------------------------------------------------------------------ a job in ann mode
-def test_job_completes_in_ann_mode_without_a_linear_model(client, tmp_path):
-    assert not config.MODEL_DIR.exists()
-    r = upload(client, [("tube.png", make_photo_png())])
-    assert r.status_code == 202
-    job = client.get(f"/api/jobs/{r.json()['job_id']}").json()
-    assert job["status"] == "done"
-    row = client.get(f"/api/jobs/{r.json()['job_id']}/results").json()["results"][0]
-    assert row["status"] == "ok" and row["expected_error_mg_L"] == pytest.approx(33.9378, abs=1e-3)
