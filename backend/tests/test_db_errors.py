@@ -83,5 +83,5 @@ def test_health_still_200_and_gives_the_reason(client):
     r = client.get("/api/health")
     assert r.status_code == 200
     body = r.json()
-    assert body["mongo"] == "error" and body["model"] == "loaded" and body["model_type"] == "ann"
+    assert body["mongo"] == "error" and body["model"] == "loaded" and body["model_type"] == "quadratic"
     assert body["mongo_error"].startswith("ServerSelectionTimeoutError")

@@ -1,0 +1,33 @@
+{
+  "source_file": "Testing Dataset....1.csv",
+  "source_sha256": "5e85545db22d44b86320f16b591f562e664b3319c6fd1e45da440e9b615d58f8",
+  "n_rows": 182,
+  "features": [
+    "R",
+    "G"
+  ],
+  "mean": [
+    191.33181318681324,
+    163.76912087912086
+  ],
+  "cov_inv": [
+    [
+      0.004527429551899334,
+      0.014261486611838223
+    ],
+    [
+      0.014261486611838223,
+      0.08624332191351963
+    ]
+  ],
+  "d2_threshold": 9.210340371976182,
+  "min": [
+    138.0,
+    155.0
+  ],
+  "max": [
+    238.0,
+    171.46
+  ],
+  "method": "sample covariance (ddof=1); limit = chi-square 99 % point, 2 degrees of freedom"
+}

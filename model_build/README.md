@@ -1,5 +1,9 @@
 # model_build - offline recipe for the COD model
 
+> **Note:** this folder describes the earlier ANN (`cod_ann_model_bundle.joblib`). The app now uses the quadratic model in
+> `backend/models/rg_quadratic.json`. Only `make_region.py` belongs to the current model.
+
+
 **The web app never imports or runs anything in this folder.** It only loads the finished file
 `backend/models/cod_ann_model_bundle.joblib`.
 

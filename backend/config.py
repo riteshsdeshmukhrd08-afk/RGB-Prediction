@@ -44,14 +44,22 @@ MAX_PDF_PAGES = _int_env("MAX_PDF_PAGES", 50)
 # Folder that holds concentration_model.json (a relative path is relative to the backend folder)
 MODEL_DIR = (BASE_DIR / os.getenv("MODEL_DIR", "model")).resolve()
 
-# The ANN: ONE model file in the repository, loaded once at startup after its SHA-256 matches the pinned value.
-# MODEL_BUNDLE_PATH is read from .env at deploy time (a relative path is relative to the backend folder); no request can set it.
+# The prediction model: ONE JSON file in the repository (a quadratic polynomial of R and G, numbers only), read once at
+# startup, plus a small file with the region of the training data. Both paths are read from .env at deploy time (a
+# relative path is relative to the backend folder); no request can set them.
+MODEL_FILE_PATH = (BASE_DIR / os.getenv("MODEL_FILE_PATH", "models/rg_quadratic.json")).resolve()
+MODEL_REGION_PATH = (BASE_DIR / os.getenv("MODEL_REGION_PATH", "models/rg_quadratic_region.json")).resolve()
+# Predictions below / above these values are marked Review: the model's error is largest at both ends of its range.
+REVIEW_BAND_LOW_MG_L = 260.0
+REVIEW_BAND_HIGH_MG_L = 1000.0
+
+# LEGACY (not used by the app): the earlier ANN file and its SHA-256 pin, kept only for ann_v1_1.py and its tests.
 MODEL_BUNDLE_PATH = (BASE_DIR / os.getenv("MODEL_BUNDLE_PATH", "models/ann_v1_1.joblib")).resolve()
 MODEL_BUNDLE_SHA256 = "4e8f68f35e0dddd0af85533c835dc573324539d30fb2b1eea94aa98b4970aa55"
 
-# Which concentration model gives the predictions: "ann" (default; the fixed ANN, cannot be trained)
+# Which concentration model gives the predictions: "quadratic" (default; the fixed model, cannot be trained)
 # or "linear" (the model trained in the app from a CSV or XLSX). Read when a request is handled.
-MODEL_TYPES = ("ann", "linear")
-MODEL_TYPE = os.getenv("MODEL_TYPE", "ann").strip().lower() or "ann"
+MODEL_TYPES = ("quadratic", "linear")
+MODEL_TYPE = os.getenv("MODEL_TYPE", "quadratic").strip().lower() or "quadratic"
 if MODEL_TYPE not in MODEL_TYPES:
-    raise ValueError(f"MODEL_TYPE must be 'ann' or 'linear', got {MODEL_TYPE!r} (check backend/.env)")
+    raise ValueError(f"MODEL_TYPE must be 'quadratic' or 'linear', got {MODEL_TYPE!r} (check backend/.env)")
